@@ -264,6 +264,14 @@ def _is_non_tekken_mistral(tokenizer: TokenizerLike) -> bool:
     return is_mistral_tokenizer(tokenizer) and not tokenizer.is_tekken
 
 
+def _is_legacy_structural_tag(structural_tag: str) -> bool:
+    try:
+        parsed = json_mod.loads(structural_tag)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(parsed, dict) and "structures" in parsed
+
+
 def _get_llg_tokenizer(tokenizer: TokenizerLike) -> Any:
     return tokenizer.llg_tokenizer if is_mistral_tokenizer(tokenizer) else None
 
@@ -1399,11 +1407,19 @@ class SamplingParams(
                 # The request either failed validation
                 # or includes some jsonschema feature(s) that
                 # are not supported in xgrammar.
+                so_params = self.structured_outputs
+
+                # Guidance only supports legacy (`structures`/`triggers`)
+                # structural tags and outlines does not support structural
+                # tags, so no fallback backend can handle non-legacy tags.
+                if so_params.structural_tag is not None and not (
+                    _is_legacy_structural_tag(so_params.structural_tag)
+                ):
+                    raise
 
                 skip_guidance = _is_non_tekken_mistral(tokenizer)
 
                 # Check if schema has features unsupported by guidance
-                so_params = self.structured_outputs
                 if not skip_guidance and so_params.json:
                     if isinstance(so_params.json, str):
                         try:
