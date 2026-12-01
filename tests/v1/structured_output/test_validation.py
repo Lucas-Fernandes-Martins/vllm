@@ -346,6 +346,119 @@ def test_auto_backend_falls_back_on_unsupported_schema(schema, expected_backend)
     assert params.structured_outputs._backend == expected_backend
 
 
+def _new_style_tool_tag(schema: dict) -> str:
+    return json.dumps(
+        {
+            "type": "structural_tag",
+            "format": {
+                "type": "tag",
+                "begin": "<tool_call>",
+                "content": {"type": "json_schema", "json_schema": schema},
+                "end": "</tool_call>",
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "prop_name, prop, expected_reason",
+    [
+        pytest.param(
+            "x", {"type": "STRING"}, 'Unsupported type "STRING"', id="uppercase-type"
+        ),
+        pytest.param(
+            "x", {"$ref": "#/$defs/missing"}, "Cannot find field", id="missing-ref"
+        ),
+        pytest.param(
+            "x",
+            {"type": "string", "enum": []},
+            "enum array must not be empty",
+            id="empty-enum",
+        ),
+        pytest.param(
+            "structures",
+            {"$ref": "#/$defs/missing"},
+            "Cannot find field",
+            id="structures-property-name",
+        ),
+    ],
+)
+def test_auto_new_style_structural_tag_reports_xgrammar_reason(
+    prop_name, prop, expected_reason
+):
+    """Under `auto`, a format-based structural tag rejected by xgrammar must
+    surface xgrammar's reason instead of falling back to guidance and failing
+    with KeyError 'triggers'."""
+    schema = {
+        "type": "object",
+        "properties": {prop_name: prop},
+        "required": [prop_name],
+    }
+    params = SamplingParams(
+        structured_outputs=StructuredOutputsParams(
+            structural_tag=_new_style_tool_tag(schema)
+        )
+    )
+    with pytest.raises(VLLMValidationError) as exc_info:
+        params._validate_structured_outputs(
+            _StubModelConfig(is_diffusion=False),
+            StructuredOutputsConfig(backend="auto"),
+            tokenizer=object.__new__(TokenizersBackend),
+        )
+    message = str(exc_info.value)
+    assert message.startswith("Invalid structural tag specification:")
+    assert expected_reason in message
+    assert "triggers" not in message
+
+
+def test_auto_legacy_structural_tag_falls_back_to_guidance():
+    """Legacy `structures`/`triggers` structural tags still fall back to
+    guidance when xgrammar rejects them (e.g., Unicode property regex)."""
+    legacy_tag = json.dumps(
+        {
+            "structures": [
+                {
+                    "begin": "<tool_call>",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "pattern": r"^\p{L}+$"}
+                        },
+                        "required": ["name"],
+                    },
+                    "end": "</tool_call>",
+                }
+            ],
+            "triggers": ["<tool_call>"],
+        }
+    )
+    params = SamplingParams(
+        structured_outputs=StructuredOutputsParams(structural_tag=legacy_tag)
+    )
+    params._validate_structured_outputs(
+        _StubModelConfig(is_diffusion=False),
+        StructuredOutputsConfig(backend="auto"),
+        tokenizer=object.__new__(TokenizersBackend),
+    )
+    assert params.structured_outputs is not None
+    assert params.structured_outputs._backend == "guidance"
+
+
+def test_guidance_explicit_new_style_structural_tag_clear_error():
+    """Explicit `backend='guidance'` rejects format-based structural tags with
+    an actionable message instead of KeyError 'triggers'."""
+    params = SamplingParams(
+        structured_outputs=StructuredOutputsParams(structural_tag=STRUCTURAL_TAG)
+    )
+    with pytest.raises(VLLMValidationError, match="legacy structural tags") as exc_info:
+        params._validate_structured_outputs(
+            _StubModelConfig(is_diffusion=False),
+            StructuredOutputsConfig(backend="guidance"),
+            tokenizer=object.__new__(TokenizersBackend),
+        )
+    assert "xgrammar" in str(exc_info.value)
+
+
 # ================================================
 # Test validate_structured_outputs functionality
 # ================================================

@@ -364,6 +364,16 @@ def serialize_guidance_grammar(
                 s_tag = json.loads(grammar_spec)
             else:
                 s_tag = grammar_spec
+            if (
+                isinstance(s_tag, dict)
+                and s_tag.get("type") == "structural_tag"
+                and "structures" not in s_tag
+            ):
+                raise VLLMValidationError(
+                    "The 'guidance' structured output backend only supports "
+                    "legacy structural tags with 'structures' and 'triggers'; "
+                    "use the 'xgrammar' backend for format-based structural tags."
+                )
             triggers: list[str] = s_tag["triggers"]
             tags: list[llguidance.StructTag] = []
             for s in s_tag["structures"]:

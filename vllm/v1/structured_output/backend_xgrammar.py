@@ -550,7 +550,7 @@ def validate_xgrammar_grammar(sampling_params: SamplingParams) -> None:
             s_tag = json.loads(so_params.structural_tag)
 
             # Using the deprecated method of compiling structural tag
-            if "structures" in s_tag:
+            if isinstance(s_tag, dict) and "structures" in s_tag:
                 tags = [
                     xgr.StructuralTagItem(
                         begin=s["begin"],
@@ -563,7 +563,9 @@ def validate_xgrammar_grammar(sampling_params: SamplingParams) -> None:
             else:
                 xgr.Grammar.from_structural_tag(so_params.structural_tag)
         except Exception as e:
-            raise VLLMValidationError("Invalid structural tag specification.") from e
+            raise VLLMValidationError(
+                f"Invalid structural tag specification: {e}"
+            ) from e
         return
 
     raise VLLMValidationError(
